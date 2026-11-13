@@ -10,6 +10,48 @@
 <meta name="apple-mobile-web-app-title" content="车管家">
 <meta name="mobile-web-app-capable" content="yes">
 <link rel="manifest" href="manifest.json">
+<!-- 诊断脚本：独立 <script> 块，即使主脚本解析失败也能捕获并浮层显示错误 -->
+<script>
+(function(){
+  function showErr(msg){
+    try{
+      var d=document.getElementById('errBox');
+      if(!d){
+        d=document.createElement('div');d.id='errBox';
+        // 关键：bottom:64px 让浮层停在底部导航栏之上；pointer-events:none 让点击穿透到下方界面
+        d.style.cssText='position:fixed;left:8px;right:8px;bottom:64px;z-index:9999;background:#b00020;color:#fff;font-size:12px;line-height:1.4;padding:10px 34px 10px 12px;white-space:pre-wrap;max-height:34%;overflow:auto;word-break:break-all;box-shadow:0 2px 12px rgba(0,0,0,.35);border-radius:8px;pointer-events:none';
+        var x=document.createElement('span');
+        x.textContent='×';
+        x.style.cssText='position:absolute;top:0;right:6px;font-size:22px;line-height:24px;height:28px;display:flex;align-items:center;padding:0 8px;cursor:pointer;pointer-events:auto;font-weight:700';
+        x.onclick=function(){ if(d&&d.parentNode)d.parentNode.removeChild(d); };
+        d.appendChild(x);
+        var label=document.createElement('div');
+        label.textContent='⚠ 运行错误（截图反馈）：';
+        label.style.cssText='font-weight:700;margin-bottom:2px';
+        d.appendChild(label);
+        (document.body||document.documentElement).appendChild(d);
+      }
+      var line=document.createElement('div');
+      line.textContent=msg;
+      d.appendChild(line);
+    }catch(e){}
+  }
+  window.__appErr=showErr;
+  // APK 内 ServiceWorker 本就不支持，这类报错属无害噪音，直接忽略，不弹红条
+  function isBenign(m){ return /serviceWorker|sw\.js|ServiceWorker|The URL protocol of the current origin|registerServiceWorker/i.test(m||''); }
+  window.addEventListener('error',function(e){
+    var m=e.message||(e.error&&e.error.message)||e.type;
+    if(e.filename) m+=' @'+(e.filename.split('/').pop())+':'+(e.lineno||'?');
+    if(isBenign(m)) return;
+    showErr('[ERR] '+m);
+  });
+  window.addEventListener('unhandledrejection',function(e){
+    var r=e.reason; var m=(r&&r.message?r.message:r);
+    if(isBenign(String(m))) return;
+    showErr('[PROMISE] '+m);
+  });
+})();
+</script>
 <link rel="apple-touch-icon" href="icon-192.png">
 <title>车管家 · 汽车维修保养记录</title>
 <style>
@@ -34,6 +76,7 @@
   .btn.ghost{background:var(--soft);color:var(--pri)}
   .btn.line{background:#fff;border:1px solid var(--line);color:var(--ink)}
   .btn.danger{background:#fff;color:var(--bad);border:1px solid #f3c4c2}
+  .btn.sm{padding:6px 10px;font-size:12px;border-radius:8px;font-weight:600}
   .row{display:flex;gap:10px}
   .row>*{flex:1}
   /* header */
@@ -125,6 +168,10 @@
   .modal-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
   .modal-head button{font-size:22px;color:var(--sub);line-height:1}
   .note{font-size:11px;color:var(--sub);margin-top:6px}
+  .hist-tip{font-size:11px;color:var(--sub);margin:-2px 0 4px}
+  .env-badge{font-size:11px;padding:3px 9px;border-radius:20px;background:var(--soft);color:var(--pri);font-weight:600;white-space:nowrap}
+  .env-badge.lan{background:#eef7f0;color:var(--ok)}
+  .env-badge.wan{background:#fdf3e0;color:#b06a00}
   .thumb{width:54px;height:54px;border-radius:8px;object-fit:cover;border:1px solid var(--line);flex:none}
   .rec-item{display:flex;gap:10px;align-items:flex-start}
   .rec-item .body{flex:1;min-width:0}
@@ -280,16 +327,24 @@
         </div>
         <div class="muted" style="margin:2px 0 8px" id="nasModeLine">当前仅存本机，不连任何服务器</div>
         <div id="nasFields" class="hidden">
-          <label>NAS 服务器地址</label>
-          <input id="nasBase" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" onchange="saveNasForm()" placeholder="http://192.168.1.100:8765">
+          <label>局域网地址（NAS 服务器地址）</label>
+          <input id="nasBase" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" list="nasHist" onchange="saveNasForm()" placeholder="http://192.168.1.100:8143">
+          <datalist id="nasHist"></datalist>
+          <div class="hist-tip muted">曾用地址：点输入框右侧 ▾ 即可选择历史地址</div>
+          <label>外网 / 内网穿透地址（可选）</label>
+          <input id="nasWan" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" onchange="saveNasForm()" placeholder="http://xxx.frp.com:8143（出外网时使用）">
           <label>访问密钥（服务端设了才需要填）</label>
           <input id="nasKey" type="password" autocomplete="off" autocapitalize="off" onchange="saveNasForm()" placeholder="可留空">
+          <div class="row" style="margin-top:6px;align-items:center">
+            <span class="env-badge" id="nasEnv">环境：自动</span>
+            <button class="btn ghost sm" onclick="resolveNasBase(true).then(r=>{updateNasEnv(r.env);toast('已重新探测：'+(r.env==='lan'?'局域网':'外网（穿透）'))})">重新探测</button>
+          </div>
           <div class="row" style="margin-top:10px">
             <button class="btn" onclick="syncNow()">立即同步</button>
             <button class="btn ghost" onclick="testNas()">测试连接</button>
           </div>
           <div class="note" id="nasState">状态：未开启</div>
-          <div class="note">开启后，每次改动会先存本机、再自动备份一份到 NAS，可多设备共用；首次连接自动采用较新的一份。NAS 上需先运行配套同步服务，见仓库 <code>nas-server/</code>。</div>
+          <div class="note">开启后，每次改动会先存本机、再自动备份一份到 NAS，可多设备共用；首次连接自动采用较新的一份。填了「外网/内网穿透地址」后，在局域网内会优先用局域网地址、出外网自动切到穿透地址，无需手动切换。NAS 上需先运行配套同步服务，见仓库 <code>nas-server/</code>。</div>
         </div>
       </div>
       <div class="card" id="installCard">
@@ -424,12 +479,12 @@ async function load(){
   // 2) 开启了 NAS：首次拉取做「取新」合并（服务器较新→用之；本机较新→稍后自动推回）
   if(MODE==='nas'){
     try{
-      const srv=await nasFetch('/api/data',{method:'GET'},5000);
-      if(srv&&srv.vehicles){
-        srv._ts=srv._ts||0;
-        if(!DB.vehicles.length||srv._ts>DB._ts){
-          DB=Object.assign({},DB,srv); DB._ts=srv._ts;
-          try{localStorage.setItem(KEY,JSON.stringify(DB));}catch(e){}
+      const rb=await resolveNasBase();
+      if(rb.url){
+        const srv=await nasFetch(rb.url,'/api/data',{method:'GET'},5000);
+        updateNasEnv(rb.env);
+        if(srv&&srv.vehicles){
+          DB=mergeDB(DB,srv);   // 合并而非整体覆盖：服务端较新或本机较新都保留，绝不丢数据
         }
       }
     }catch(e){/* NAS 暂不可达：本机数据顶上，save() 会自动重试推送 */}
@@ -458,13 +513,45 @@ async function save(){
 
 /* ============ NAS 同步（数据存本机 + 自动备份到 NAS 服务器） ============ */
 const NAS_KEY='carCareNAS_v1';
-const NAS_DEF={on:false,base:'',key:'',lastSync:0,lastErr:'',lastOk:false};
+const NAS_DEF={on:false,base:'',wan:'',key:'',lastSync:0,lastErr:'',lastOk:false};
+const NAS_HIST_KEY='carCareNASHist_v1';
+function loadNasHist(){try{const a=JSON.parse(localStorage.getItem(NAS_HIST_KEY));return Array.isArray(a)?a:[];}catch(e){return [];}}
+function pushNasHist(addr){addr=(addr||'').trim().replace(/\/+$/,'');if(!addr)return;let a=loadNasHist().filter(x=>x!==addr);a.unshift(addr);if(a.length>8)a=a.slice(0,8);try{localStorage.setItem(NAS_HIST_KEY,JSON.stringify(a));}catch(e){}refreshNasHist();}
+function refreshNasHist(){const dl=document.getElementById('nasHist');if(!dl)return;const a=loadNasHist();dl.innerHTML=a.map(x=>`<option value="${esc(x)}"></option>`).join('');}
+let _nasResolve={url:'',env:'',ts:0,key:''};
+function normUrl(u){
+  u=(u||'').trim().replace(/\/+$/,'');
+  if(!u)return '';
+  if(!/^https?:\/\//i.test(u))u='http://'+u;       // 漏填协议时自动补默认 http://
+  return u;
+}
+async function resolveNasBase(force){
+  const c=nasCfg();
+  const base=normUrl(c.base);
+  if(!base)return {url:'',env:''};
+  const wan=normUrl(c.wan);
+  const key=base+'|'+wan;
+  if(!force && _nasResolve.key===key && _nasResolve.url && Date.now()-_nasResolve.ts<30000)return _nasResolve;
+  // 真实探测地址可达性（局域网优先；只有一个地址也同样探测，避免把不可达地址当成成功）
+  const ac=new AbortController();const t=setTimeout(()=>ac.abort(),2500);
+  try{
+    const r=await fetch(base+'/api/ping',{headers:nasKeyHdr(),signal:ac.signal});
+    const ok=r.ok && r.status!==401;
+    if(ok){_nasResolve={url:base,env:'lan',ts:Date.now(),key};return _nasResolve;}
+    if(wan){_nasResolve={url:wan,env:'wan',ts:Date.now(),key};return _nasResolve;} // 本地不通/密钥错，回落外网
+    throw new Error(r.status===401?'访问密钥错误（服务器要求 X-Sync-Key）':'服务器无响应');
+  }catch(e){
+    if(wan){_nasResolve={url:wan,env:'wan',ts:Date.now(),key};return _nasResolve;}
+    throw e;   // 唯一地址也不可达，向上抛出真实错误由调用方提示
+  }finally{clearTimeout(t);}
+}
+function updateNasEnv(env){const b=document.getElementById('nasEnv');if(!b)return;if(env==='lan'){b.textContent='当前：局域网 ✓';b.className='env-badge lan';}else if(env==='wan'){b.textContent='当前：外网（穿透）';b.className='env-badge wan';}else{b.textContent='环境：自动';b.className='env-badge';}}
 function nasCfg(){try{const c=JSON.parse(localStorage.getItem(NAS_KEY));return Object.assign({},NAS_DEF,c||{});}catch(e){return Object.assign({},NAS_DEF);}}
 function saveNasCfg(c){try{localStorage.setItem(NAS_KEY,JSON.stringify(c));}catch(e){}}
-function nasBaseUrl(){return (nasCfg().base||'').replace(/\/+$/,'')}
+function nasBaseUrl(){return normUrl(nasCfg().base);}
 function nasKeyHdr(){const k=nasCfg().key;return k?{'X-Sync-Key':k}:{};}
-async function nasFetch(path,opt,ms){
-  const base=nasBaseUrl(); if(!base)throw new Error('未填服务器地址');
+async function nasFetch(base,path,opt,ms){
+  base=(base||'').replace(/\/+$/,''); if(!base)throw new Error('未填服务器地址');
   const ac=new AbortController(); const t=setTimeout(()=>ac.abort(),ms||6000);
   try{
     const r=await fetch(base+path,Object.assign({},opt||{},
@@ -474,6 +561,48 @@ async function nasFetch(path,opt,ms){
     return r.status===204?null:await r.json();
   }finally{clearTimeout(t);}
 }
+
+/* ============ 安全合并同步：以「并集」代替「最后写入覆盖」，不再丢数据 ============ */
+function mergeDB(local, remote){
+  const cols=['vehicles','reminders','rules','records','costs'];
+  const out=Object.assign({}, local);
+  cols.forEach(c=>{ out[c]=Array.isArray(out[c])?out[c]:[]; });
+  if(remote && typeof remote==='object'){
+    cols.forEach(c=>{
+      const rl=Array.isArray(remote[c])?remote[c]:[];
+      if(rl.length){
+        const map={};
+        out[c].forEach(r=>{ if(r&&r.id)map[r.id]=r; });
+        rl.forEach(r=>{
+          if(r&&r.id){
+            const ex=map[r.id];
+            if(!ex){ map[r.id]=r; }
+            else { map[r.id]=pickNewer(ex,r); }
+          }
+        });
+        out[c]=Object.keys(map).map(k=>map[k]);
+      }
+    });
+    if(remote.priceBook && typeof remote.priceBook==='object'){
+      out.priceBook=out.priceBook||{};
+      Object.keys(remote.priceBook).forEach(k=>{
+        const a=out.priceBook[k], b=remote.priceBook[k];
+        if(!a) out.priceBook[k]=b;
+        else if(b && Object.keys(b).length>Object.keys(a).length) out.priceBook[k]=b;
+      });
+    }
+  }
+  out._ts=Math.max(local&&local._ts||0, remote&&remote._ts||0);
+  return out;
+}
+function pickNewer(a,b){
+  const ua=(a&&a.updated)||0, ub=(b&&b.updated)||0;
+  if(ub>ua) return b;
+  if(ua>ub) return a;
+  const ka=Object.keys(a||{}).length, kb=Object.keys(b||{}).length;
+  return kb>=ka?b:a;   // 平局取字段更全/远端，避免本地残留旧数据
+}
+
 let _pushTimer=null,_pushQ=Promise.resolve();
 function schedulePush(){ // 连续改动合并为一次推送（1.5s 防抖），串行防乱序
   clearTimeout(_pushTimer);
@@ -482,7 +611,15 @@ function schedulePush(){ // 连续改动合并为一次推送（1.5s 防抖）�
 async function pushNas(){
   if(MODE!=='nas')return false;
   try{
-    await nasFetch('/api/data',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(DB)},6000);
+    const rb=await resolveNasBase();
+    if(!rb.url)throw new Error('未解析到可用地址（局域网与外网地址均未填写/不可达）');
+    // 先取服务端再做「合并后上传」，保证服务端始终是多设备数据的并集，绝不互相覆盖
+    let srv=null;
+    try{ srv=await nasFetch(rb.url,'/api/data',{method:'GET'},6000); }catch(e){ srv=null; }
+    const merged=(srv&&srv.vehicles)?mergeDB(DB,srv):DB;
+    if(merged!==DB){ DB=merged; try{localStorage.setItem(KEY,JSON.stringify(DB));}catch(e){} }
+    await nasFetch(rb.url,'/api/data',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(DB)},6000);
+    updateNasEnv(rb.env);
     const c=nasCfg();c.lastSync=Date.now();c.lastErr='';c.lastOk=true;saveNasCfg(c);updateNasUI();return true;
   }catch(e){
     const c=nasCfg();c.lastErr=e.name==='AbortError'?'连接超时':'连接失败';c.lastOk=false;saveNasCfg(c);updateNasUI();return false;
@@ -491,23 +628,26 @@ async function pushNas(){
 async function pullNas(loud){
   if(MODE!=='nas')return;
   try{
-    const srv=await nasFetch('/api/data',{method:'GET'},6000);
+    const rb=await resolveNasBase();
+    if(!rb.url)throw new Error('未解析到可用地址（局域网与外网地址均未填写/不可达）');
+    const srv=await nasFetch(rb.url,'/api/data',{method:'GET'},6000);
+    updateNasEnv(rb.env);
     if(!srv||!srv.vehicles)return;
-    srv._ts=srv._ts||0;
-    if(!DB.vehicles.length||srv._ts>DB._ts){
-      DB=Object.assign({},DB,srv); DB._ts=srv._ts;
-      try{localStorage.setItem(KEY,JSON.stringify(DB));}catch(e){}
-      renderAll();
-      if(loud)toast('已从 NAS 取回最新数据');
-    }
+    const before=DB;
+    DB=mergeDB(DB,srv);
+    try{localStorage.setItem(KEY,JSON.stringify(DB));}catch(e){}
+    if(DB!==before){ renderAll(); if(loud)toast('已与 NAS 合并最新数据'); }
+    else if(loud)toast('已是最新');
   }catch(e){ if(loud)toast('拉取失败：'+(e.message||e)); }
 }
 function saveNasForm(){
   const c=nasCfg();
-  const nb=document.getElementById('nasBase'),nk=document.getElementById('nasKey');
+  const nb=document.getElementById('nasBase'),nk=document.getElementById('nasKey'),nw=document.getElementById('nasWan');
   if(nb)c.base=(nb.value||'').trim().replace(/\/+$/,'');
+  if(nw)c.wan=(nw.value||'').trim().replace(/\/+$/,'');
   if(nk)c.key=(nk.value||'').trim();
   saveNasCfg(c);
+  if(c.base)pushNasHist(c.base);
   MODE=(c.on&&c.base)?'nas':'local';
   return c;
 }
@@ -533,8 +673,12 @@ async function testNas(){
   if(!c.base){toast('请先填写 NAS 服务器地址');return;}
   const st=document.getElementById('nasState'); if(st)st.textContent='测试中…';
   try{
-    await nasFetch('/api/ping',{method:'GET'},4000);
-    if(st)st.textContent='✅ NAS 服务在线，可以同步'; toast('连接正常');
+    const rb=await resolveNasBase(true);
+    await nasFetch(rb.url,'/api/ping',{method:'GET'},4000);
+    updateNasEnv(rb.env);
+    // 连接成功：同步修正“上次同步”状态，消除“测试在线但界面却显示连接异常”的分裂
+    const nc=nasCfg(); nc.lastOk=true; nc.lastErr=''; nc.lastSync=Date.now(); saveNasCfg(nc); updateNasUI();
+    if(st)st.textContent='✅ NAS 服务在线，可以同步（'+(rb.env==='lan'?'局域网':'外网（穿透）')+'）'; toast('连接正常');
   }catch(e){ if(st)st.textContent='❌ '+e.message; toast('连接失败：'+e.message); }
 }
 function setModeBadge(){
@@ -712,35 +856,49 @@ function updateSvcTotal(){
   if(br)br.textContent='工时合计 '+money(l)+' ＋ 配件合计 '+money(p);
 }
 function saveService(){
-  const names=selectedNames();
-  if(!names.length){toast('请至少选择一项服务');return;}
-  const mileage=parseFloat(document.getElementById('svcMileage').value)||curVehicle().mileage||0;
-  const shop=document.getElementById('svcShop').value.trim();
-  const date=document.getElementById('svcDate').value||today();
-  const note=document.getElementById('svcNote').value.trim();
-  const items=names.map(n=>{const b=curBill[n]||{labor:0,parts:0};return {name:n,labor:+b.labor||0,parts:+b.parts||0};});
-  const labor=items.reduce((s,i)=>s+i.labor,0);
-  const parts=items.reduce((s,i)=>s+i.parts,0);
-  const cost=labor+parts;
-  const rec={id:uid(),vehicleId:CUR,date,mileage,cat:curCat,items,labor,parts,cost,shop,note,receipt:receiptB64};
-  DB.records.unshift(rec);
-  // 更新价格记忆表（下次同项目自动带出）
-  items.forEach(i=>{DB.priceBook[i.name]={labor:i.labor,parts:i.parts,cost:i.labor+i.parts,shop,date};});
-  // 同步车辆里程
-  const v=curVehicle();if(mileage>(parseFloat(v.mileage)||0)){v.mileage=mileage;}
-  // 自动顺延同名提醒
-  DB.reminders.filter(r=>r.vehicleId===CUR&&names.some(it=>r.name.includes(it)||it.includes(r.name))).forEach(r=>{r.lastDate=today();r.lastMileage=mileage;});
-  save();toast('维保记录已保存');
-  // reset form
-  curBill={};customNames=[];
-  document.getElementById('customItem').value='';document.getElementById('svcCost').value='¥0.00';
-  const br=document.getElementById('svcBreak');if(br)br.textContent='';
-  document.getElementById('svcShop').value='';document.getElementById('svcNote').value='';
-  document.getElementById('svcReceipt').value='';document.getElementById('receiptPrev').innerHTML='';receiptB64='';
-  document.getElementById('itemBill').innerHTML='';
-  [...document.querySelectorAll('#catItems .ichip')].forEach(i=>i.classList.remove('on'));
-  updateItemCount();
-  renderAll();showScreen('archive');
+  try{
+    const names=selectedNames();
+    if(!names.length){toast('请至少选择一项服务');return;}
+    // 兜底：当前车辆未就位时自动取第一辆，避免记录以空 vehicleId 入库后“找不到”
+    if(!CUR||!DB.vehicles.some(v=>v.id===CUR)){CUR=DB.vehicles[0]?DB.vehicles[0].id:'';}
+    const mileage=parseFloat(document.getElementById('svcMileage').value)||curVehicle().mileage||0;
+    const shop=document.getElementById('svcShop').value.trim();
+    const date=document.getElementById('svcDate').value||today();
+    const note=document.getElementById('svcNote').value.trim();
+    const items=names.map(n=>{const b=curBill[n]||{labor:0,parts:0};return {name:n,labor:+b.labor||0,parts:+b.parts||0};});
+    const labor=items.reduce((s,i)=>s+i.labor,0);
+    const parts=items.reduce((s,i)=>s+i.parts,0);
+    const cost=labor+parts;
+    const rec={id:uid(),vehicleId:CUR,date,mileage,cat:curCat,items,labor,parts,cost,shop,note,receipt:receiptB64,updated:Date.now()};
+    DB.records.unshift(rec);
+    // 更新价格记忆表（下次同项目自动带出）
+    items.forEach(i=>{DB.priceBook[i.name]={labor:i.labor,parts:i.parts,cost:i.labor+i.parts,shop,date};});
+    // 同步车辆里程
+    const v=curVehicle();if(mileage>(parseFloat(v.mileage)||0)){v.mileage=mileage;}
+    // 自动顺延同名提醒
+    DB.reminders.filter(r=>r.vehicleId===CUR&&names.some(it=>r.name.includes(it)||it.includes(r.name))).forEach(r=>{r.lastDate=today();r.lastMileage=mileage;});
+    save(); // 先落库（本机 + NAS 防抖推送）
+  }catch(e){
+    console.error(e); if(window.__appErr)window.__appErr('[saveService] '+(e&&e.message||e));
+    toast('保存失败：'+(e&&e.message||e));
+    return;
+  }
+  // —— 落库成功后再做界面刷新，单独立 try，避免刷新出错掩盖“已保存” ——
+  try{
+    curBill={};customNames=[];
+    document.getElementById('customItem').value='';document.getElementById('svcCost').value='¥0.00';
+    const br=document.getElementById('svcBreak');if(br)br.textContent='';
+    document.getElementById('svcShop').value='';document.getElementById('svcNote').value='';
+    document.getElementById('svcReceipt').value='';document.getElementById('receiptPrev').innerHTML='';receiptB64='';
+    document.getElementById('itemBill').innerHTML='';
+    document.querySelectorAll('#catItems .ichip').forEach(i=>i.classList.remove('on'));
+    updateItemCount();
+    renderAll();showScreen('archive');
+    toast('维保记录已保存 ✓');
+  }catch(e){
+    console.error(e); if(window.__appErr)window.__appErr('[saveService-ui] '+(e&&e.message||e));
+    toast('已保存，但界面刷新出错：'+(e&&e.message||e));
+  }
 }
 document.getElementById('svcDate').value=today();
 document.getElementById('svcReceipt').addEventListener('change',function(){
@@ -826,7 +984,7 @@ function viewImg(src){const w=window.open('');w.document.write('<img src="'+src+
 function renderFinance(){
   const range=document.getElementById('finRange').value;
   const costs=DB.costs.filter(c=>c.vehicleId===CUR).concat(
-    DB.records.filter(r=>r.vehicleId===CUR&&r.cost>0).map(r=>({type:'维保',amount:r.cost,date:r.date}))
+    DB.records.filter(r=>r.vehicleId===CUR&&r.cost>=0).map(r=>({type:'维保',amount:r.cost,date:r.date}))
   );
   const total=costs.reduce((s,c)=>s+(+c.amount||0),0);
   const now=new Date();const mKey=now.getFullYear()+'-'+String(now.getMonth()+1).padStart(2,'0');
@@ -866,7 +1024,9 @@ function renderSettings(){
   const nt=document.getElementById('nasToggle'); if(nt)nt.checked=!!c.on;
   const nf=document.getElementById('nasFields'); if(nf)nf.classList.toggle('hidden',!c.on);
   const nb=document.getElementById('nasBase'); if(nb&&document.activeElement!==nb)nb.value=c.base||'';
+  const nw=document.getElementById('nasWan'); if(nw&&document.activeElement!==nw)nw.value=c.wan||'';
   const nk=document.getElementById('nasKey'); if(nk&&document.activeElement!==nk)nk.value=c.key||'';
+  refreshNasHist();
   updateNasUI();
 }
 function togglePush(){
@@ -920,8 +1080,8 @@ function saveVehicle(id){
   const data={name,model:document.getElementById('vModel').value.trim(),power:document.getElementById('vPower').value||'fuel',plate,
     vin:document.getElementById('vVin').value.trim(),buyDate:document.getElementById('vBuy').value,
     mileage:parseFloat(document.getElementById('vMil').value)||0,insuranceDue:document.getElementById('vIns').value,inspectionDue:document.getElementById('vYr').value};
-  if(id){Object.assign(DB.vehicles.find(x=>x.id===id),data);}
-  else{data.id=uid();DB.vehicles.push(data);CUR=data.id;}
+  if(id){const f=DB.vehicles.find(x=>x.id===id);if(f){Object.assign(f,data);f.updated=Date.now();}}
+  else{data.id=uid();data.updated=Date.now();DB.vehicles.push(data);CUR=data.id;}
   // 保险/年检自动生成提醒
   if(data.insuranceDue){ensureDateReminder(data.id,'保险续费',data.insuranceDue);}
   if(data.inspectionDue){ensureDateReminder(data.id,'年检',data.inspectionDue);}
@@ -975,7 +1135,7 @@ function saveReminder(id){
   const data={name,vehicleId:CUR,basis:document.getElementById('rBasis').value,
     months:parseInt(document.getElementById('rMonths').value)||0,km:parseInt(document.getElementById('rKm').value)||0,
     lastDate:document.getElementById('rLd').value,lastMileage:parseFloat(document.getElementById('rLm').value)||0,enabled:true};
-  if(id){Object.assign(DB.reminders.find(x=>x.id===id),data);}else{data.id=uid();DB.reminders.push(data);}
+  if(id){const f=DB.reminders.find(x=>x.id===id);if(f){Object.assign(f,data);f.updated=Date.now();}}else{data.id=uid();data.updated=Date.now();DB.reminders.push(data);}
   save();closeModal();renderReminders();toast('提醒已保存');
 }
 
@@ -994,7 +1154,7 @@ function openRuleModal(){
 function saveRule(){
   const name=document.getElementById('rn').value.trim();if(!name){toast('请填写名称');return;}
   const model=(document.getElementById('rmodel').value||'').trim();
-  DB.rules.push({id:uid(),name,model,months:parseInt(document.getElementById('rm').value)||0,km:parseInt(document.getElementById('rk').value)||0});
+  DB.rules.push({id:uid(),name,model,months:parseInt(document.getElementById('rm').value)||0,km:parseInt(document.getElementById('rk').value)||0,updated:Date.now()});
   save();closeModal();renderSettings();toast('规则已保存');
 }
 
@@ -1011,7 +1171,7 @@ function openCostModal(){
 }
 function saveCost(){
   const amt=parseFloat(document.getElementById('cAmt').value)||0;if(!amt){toast('请填写金额');return;}
-  DB.costs.unshift({id:uid(),vehicleId:CUR,type:document.getElementById('cType').value,amount:amt,date:document.getElementById('cDate').value||today(),note:document.getElementById('cNote').value.trim()});
+  DB.costs.unshift({id:uid(),vehicleId:CUR,type:document.getElementById('cType').value,amount:amt,date:document.getElementById('cDate').value||today(),note:document.getElementById('cNote').value.trim(),updated:Date.now()});
   save();closeModal();renderFinance();toast('已记录');
 }
 
@@ -1083,18 +1243,24 @@ function refreshVehicleSelect(){
   sel.value=CUR;
   sel.onchange=()=>{CUR=sel.value;renderAll();};
 }
-function renderAll(){refreshVehicleSelect();renderReminders();renderArchive();renderFinance();renderSettings();}
+function renderAll(){
+  const parts=[refreshVehicleSelect,renderReminders,renderArchive,renderFinance,renderSettings];
+  for(const fn of parts){try{fn();}catch(e){console.error(e);if(window.__appErr)window.__appErr('[render:'+fn.name+'] '+(e&&e.message||e));}}
+}
 
 async function init(){
   await detectMode();
   setModeBadge();
-  if('serviceWorker'in navigator){try{navigator.serviceWorker.register('./sw.js');}catch(e){}}
+  // APK（WebViewAssetLoader 域名）不支持 ServiceWorker，跳过；网页版(PWA)才注册并静默兜底
+  if('serviceWorker'in navigator && location.hostname!=='appassets.androidplatform.net'){
+    navigator.serviceWorker.register('./sw.js').catch(()=>{});
+  }
   setupInstall();
-  await load();
-  updateNasUI(); // load 内首次同步后刷新连接状态
-  refreshVehicleSelect();
-  showScreen('reminders');
-  checkPushOnLoad();
+  try{ await load(); }catch(e){ console.error(e); if(window.__appErr)window.__appErr('[load] '+(e&&e.message||e)); }
+  try{ updateNasUI(); }catch(e){}
+  try{ refreshVehicleSelect(); }catch(e){}
+  try{ showScreen('reminders'); }catch(e){}
+  try{ checkPushOnLoad(); }catch(e){}
 }
 /* ============ 安装到手机（PWA） ============ */
 let deferredPrompt=null;
